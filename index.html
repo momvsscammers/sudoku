@@ -4,52 +4,88 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sudoku</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800&family=Fraunces:opsz,wght@9..144,600&display=swap" rel="stylesheet">
   <style>
-    :root { --cell: min(10vw, 48px); --me: #1565c0; --them: #c2185b; }
-    body  { font-family: sans-serif; text-align: center; background: white; color: black; margin: 0; padding: 12px; }
-    h1 { margin: 4px 0 8px; }
-    #bar { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
-    #timer { font-size: 28px; font-variant-numeric: tabular-nums; min-width: 90px; }
-    button, select { font-size: 16px; padding: 6px 10px; border: 2px solid black; background: white; border-radius: 6px; cursor: pointer; }
-    button:active { background: #eee; }
-    #board { display: inline-grid; grid-template-columns: repeat(9, var(--cell)); border: 3px solid black; user-select: none; }
-    .cell { width: var(--cell); height: var(--cell); box-sizing: border-box; border: 1px solid #888;
-            font-size: calc(var(--cell) * 0.55); line-height: calc(var(--cell) - 2px); position: relative; }
-    .thick-right  { border-right: 3px solid black; }
-    .thick-bottom { border-bottom: 3px solid black; }
-    .given { font-weight: bold; }
+    /* Look: warm paper, soft shadows, the nine boxes as separate rounded tiles.
+       Calm colors so nothing pulls your eye away from the numbers. */
+    :root {
+      --cell: min(9.4vw, 50px); --gap: min(1.4vw, 7px);
+      --ink: #2f3542; --muted: #8a8f9c; --paper: #fffdf8; --line: #ece6da;
+      --me: #3f5bd8; --them: #d6457a; --meSoft: #e3e8ff; --tint: #f4f1ea; --gold: #f6d77a;
+      --wrong: #e04848;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: Nunito, system-ui, sans-serif; text-align: center; color: var(--ink); margin: 0;
+           padding: 14px 10px 50px; min-height: 100vh;
+           background: radial-gradient(1200px 700px at 15% -10%, #fbefdc 0%, transparent 60%),
+                       radial-gradient(900px 600px at 110% 110%, #e2efe6 0%, transparent 60%), #f8f4ec; }
+    h1 { font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 34px; margin: 2px 0 2px; letter-spacing: .5px; }
+    h1 small { display: block; font-family: Nunito, sans-serif; font-size: 13px; color: var(--muted); letter-spacing: 3px;
+               text-transform: uppercase; font-weight: 700; margin-top: 2px; }
+    #bar { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; margin: 10px 0 12px; }
+    #timer { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 92px;
+             background: var(--paper); border-radius: 999px; padding: 4px 14px; box-shadow: 0 2px 8px rgba(80,60,20,.08); }
+    button, select { font-family: inherit; font-size: 15px; font-weight: 700; color: var(--ink); padding: 8px 14px;
+                     border: none; background: var(--paper); border-radius: 999px; cursor: pointer;
+                     box-shadow: 0 2px 8px rgba(80,60,20,.10); transition: transform .08s, box-shadow .15s; }
+    button:hover, select:hover { box-shadow: 0 4px 14px rgba(80,60,20,.15); }
+    button:active { transform: scale(.96); }
+    #newGame { background: var(--ink); color: #fff; }
+
+    #board { display: inline-grid; grid-template-columns: repeat(3, auto); gap: var(--gap); padding: var(--gap);
+             background: #e9e2d3; border-radius: 18px; user-select: none; -webkit-user-select: none;
+             box-shadow: 0 10px 30px rgba(80,60,20,.15), inset 0 1px 0 rgba(255,255,255,.6); }
+    .box { display: grid; grid-template-columns: repeat(3, var(--cell)); background: var(--paper);
+           border-radius: 12px; overflow: hidden; box-shadow: 0 1px 2px rgba(80,60,20,.08); }
+    .cell { width: var(--cell); height: var(--cell); font-size: calc(var(--cell) * .56); font-weight: 700;
+            line-height: var(--cell); position: relative; color: var(--ink);
+            border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transition: background .15s; }
+    .cell:nth-child(3n) { border-right: none; }
+    .cell:nth-child(n+7) { border-bottom: none; }
+    .given { font-weight: 800; }
     .cell:not(.given) { cursor: pointer; }
-    .mine   { color: var(--me); }
-    .theirs { color: var(--them); }
-    .same   { background: #e8eef7; }            /* same row / column / box as my cell */
-    .selected { background: #bbdefb !important; }
-    .partner  { box-shadow: inset 0 0 0 3px var(--them); }
-    .wrong  { background: #ffcdd2 !important; }
-    #pad { display: grid; grid-template-columns: repeat(5, 54px); gap: 6px; justify-content: center; margin: 12px auto; }
-    #pad button { font-size: 22px; padding: 8px 0; }
-    #pad button.done { color: #bbb; border-color: #ddd; background: #f4f4f4; }
-    #message { font-size: 20px; min-height: 52px; }
-    #together { border: 2px dashed #888; border-radius: 8px; padding: 10px; max-width: 420px; margin: 10px auto; display: none; }
-    #link { width: 100%; font-size: 14px; padding: 6px; box-sizing: border-box; }
+    .mine   { color: var(--me); font-weight: 700; }
+    .theirs { color: var(--them); font-weight: 700; }
+    .same   { background: var(--tint); }                 /* same row / column / box, or same number */
+    .selected { background: var(--meSoft) !important; box-shadow: inset 0 0 0 2px var(--me); border-radius: 6px; }
+    .partner  { box-shadow: inset 0 0 0 2px var(--them); border-radius: 6px; }
+    .wrong  { color: var(--wrong) !important; background: #fde8e8 !important; animation: shake .3s; }
+    .pop    { animation: pop .22s ease-out; }
+    .glow   { animation: glow .9s ease-out; }
+    @keyframes pop   { 0% { transform: scale(.4); opacity: .2 } 70% { transform: scale(1.15) } 100% { transform: scale(1) } }
+    @keyframes shake { 25% { transform: translateX(-3px) } 75% { transform: translateX(3px) } }
+    @keyframes glow  { 0% { background: var(--gold) } 100% { background: transparent } }
+
+    #pad { display: grid; grid-template-columns: repeat(5, min(15vw, 58px)); gap: 8px; justify-content: center; margin: 16px auto 6px; }
+    #pad button { font-size: 24px; font-weight: 800; padding: 0; height: min(15vw, 58px); border-radius: 16px; position: relative; }
+    #pad button .left { position: absolute; right: 7px; bottom: 4px; font-size: 10px; color: var(--muted); font-weight: 700; }
+    #pad button.done { opacity: .3; box-shadow: none; }
+    #message { font-size: 19px; font-weight: 700; min-height: 52px; margin: 8px 0; }
+    #together { background: var(--paper); border-radius: 16px; padding: 12px 16px; max-width: 440px; margin: 6px auto;
+                display: none; box-shadow: 0 2px 10px rgba(80,60,20,.08); font-size: 14px; }
+    #together p { margin: 6px 0; }
+    #link { width: 100%; font-family: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
     /* Floats in the bottom-left corner, so changes never move the page. */
-    #status { position: fixed; left: 8px; bottom: 8px; max-width: 70vw; white-space: nowrap; overflow: hidden;
-              text-overflow: ellipsis; font-size: 12px; padding: 3px 8px; background: rgba(255,255,255,.9);
-              border: 1px solid #ccc; border-radius: 12px; display: none; z-index: 5; }
-    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #aaa; margin-right: 4px; }
-    .dot.on { background: #2e7d32; }
-    #vsInfo { display: none; max-width: 440px; margin: 0 auto 10px; text-align: left; font-size: 15px; }
-    .racer { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
-    .racer span:first-child { width: 70px; }
-    .track { flex: 1; height: 12px; border: 2px solid black; border-radius: 6px; overflow: hidden; }
-    .fill { height: 100%; width: 0; transition: width .3s; }
-    .racer .count { width: 90px; text-align: right; font-variant-numeric: tabular-nums; }
-    .hidden-board .cell { color: transparent !important; background: #f4f4f4 !important; }
-    #countdown { font-size: 64px; font-weight: bold; position: fixed; inset: 0; display: none;
-                 align-items: center; justify-content: center; background: rgba(255,255,255,.7); pointer-events: none; }
+    #status { position: fixed; left: 10px; bottom: 10px; max-width: 70vw; white-space: nowrap; overflow: hidden;
+              text-overflow: ellipsis; font-size: 12px; font-weight: 700; padding: 4px 10px; background: rgba(255,253,248,.92);
+              border-radius: 999px; box-shadow: 0 2px 8px rgba(80,60,20,.12); display: none; z-index: 5; color: var(--muted); }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #c9c2b4; margin-right: 6px; }
+    .dot.on { background: #3bb273; }
+    #vsInfo { display: none; max-width: 440px; margin: 0 auto 12px; text-align: left; font-size: 14px; font-weight: 700; }
+    .racer { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+    .racer span:first-child { width: 64px; }
+    .track { flex: 1; height: 10px; background: #e9e2d3; border-radius: 999px; overflow: hidden; }
+    .fill { height: 100%; width: 0; border-radius: 999px; transition: width .35s ease; }
+    .racer .count { width: 84px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+    .hidden-board .cell { color: transparent !important; }
+    #countdown { font-family: Fraunces, Georgia, serif; font-size: 96px; position: fixed; inset: 0; display: none;
+                 align-items: center; justify-content: center; background: rgba(248,244,236,.75); pointer-events: none; }
+    #confetti { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
   </style>
 </head>
 <body>
-  <h1>Sudoku</h1>
+  <h1>Sudoku<small>for two</small></h1>
 
   <div id="bar">
     <span id="timer">0:00</span>
@@ -77,9 +113,10 @@
     <input id="link" readonly>
     <p><button id="copyLink">Copy link</button></p>
     <small><b>Together:</b> one shared board. <b>VS:</b> same puzzle, separate boards, fastest wins.<br>
-      Your numbers are <b style="color:var(--me)">blue</b>, your partner's are <b style="color:var(--them)">pink</b>.
-      The pink box shows where your partner is.</small>
+      Your numbers are <b style="color:var(--me)">blue</b>, your partner's are <b style="color:var(--them)">rose</b>.
+      The rose outline shows where your partner is.</small>
   </div>
+  <canvas id="confetti"></canvas>
   <div id="status"><span class="dot"></span>Not connected</div>
 
   <!-- PeerJS lets two browsers talk directly to each other (WebRTC). No server of our own needed. -->
@@ -221,6 +258,7 @@
       // A player's own device decides when their board is finished, then tells the other.
       if (!fromPartner || key === "shared") checkFinished(key);
       save(); draw();
+      if (key === boardKey(me) && v) celebrate(i);
     }
 
     function checkFinished(key) {
@@ -277,15 +315,21 @@
     // ---------------------------------------------------------------
     const board = document.getElementById("board");
     const cells = [];
+    const boxes = [];
+    for (let b = 0; b < 9; b++) {
+      const box = document.createElement("div");
+      box.className = "box";
+      board.appendChild(box);
+      boxes.push(box);
+    }
     for (let i = 0; i < 81; i++) {
       const cell = document.createElement("div");
       const row = Math.floor(i / 9), col = i % 9;
       cell.className = "cell";
-      if (col === 2 || col === 5) cell.classList.add("thick-right");
-      if (row === 2 || row === 5) cell.classList.add("thick-bottom");
       cell.addEventListener("click", function () { select(i); });
-      board.appendChild(cell);
-      cells.push(cell);
+      // The board is nine separate tiles (one per 3x3 box); put each square in its tile.
+      boxes[Math.floor(row / 3) * 3 + Math.floor(col / 3)].appendChild(cell);
+      cells[i] = cell;
     }
 
     // Number pad, for phones and tablets.
@@ -294,6 +338,8 @@
     for (const label of ["1","2","3","4","5","6","7","8","9","⌫"]) {
       const b = document.createElement("button");
       b.textContent = label;
+      b.dataset.n = label;
+      if (label !== "⌫") { const left = document.createElement("span"); left.className = "left"; b.appendChild(left); }
       b.addEventListener("click", function () { type(label === "⌫" ? "" : label); });
       pad.appendChild(b);
       padButtons.push(b);
@@ -332,7 +378,11 @@
       document.getElementById("board").classList.toggle("hidden-board", counting());
       for (let i = 0; i < 81; i++) {
         const c = cells[i], given = game.puzzle[i] !== "0", e = board[i];
-        c.textContent = valueAt(i);
+        const v = valueAt(i);
+        if (c.textContent !== v) {
+          c.textContent = v;
+          if (v && !given) { c.classList.remove("pop"); void c.offsetWidth; c.classList.add("pop"); }
+        }
         c.classList.toggle("given", given);
         c.classList.toggle("mine",   !given && !!e && e.by === me);
         c.classList.toggle("theirs", !given && !!e && e.by !== me);
@@ -346,11 +396,18 @@
       padButtons.forEach(function (b, n) {
         if (n === 9) return;
         let placed = 0;
-        for (let i = 0; i < 81; i++) if (valueAt(i) === b.textContent && game.solution[i] === b.textContent) placed++;
+        const d = b.dataset.n;
+        for (let i = 0; i < 81; i++) if (valueAt(i) === d && game.solution[i] === d) placed++;
         b.classList.toggle("done", placed === 9);
+        b.querySelector(".left").textContent = placed === 9 ? "" : 9 - placed;   // how many still to place
       });
       drawVsInfo();
       drawMessage();
+      if (myFinish() !== null && confettiFor !== game.id) {
+        // Only for a game finished just now, not one that was already done when the page loaded.
+        if (confettiFor !== null || Date.now() - game.startedAt - myFinish() < 5000) confetti();
+        confettiFor = game.id;
+      }
       drawTimer();
     }
 
@@ -383,6 +440,40 @@
       else if (mine !== null) msg.textContent = "Done in " + formatTime(mine) + "! Waiting for your partner…";
       else if (theirs !== null) msg.textContent = "Partner finished in " + formatTime(theirs) + ". Keep going!";
       else msg.textContent = "";
+    }
+
+    // A finished row, column or box gets a soft golden wave.
+    function celebrate(i) {
+      const row = Math.floor(i / 9), col = i % 9, br = row - row % 3, bc = col - col % 3;
+      const groups = [[...Array(9)].map((_, k) => row * 9 + k), [...Array(9)].map((_, k) => k * 9 + col),
+                      [...Array(9)].map((_, k) => (br + Math.floor(k / 3)) * 9 + bc + k % 3)];
+      for (const g of groups) {
+        if (!g.every(j => valueAt(j) === game.solution[j])) continue;
+        g.forEach((j, n) => setTimeout(() => {
+          cells[j].classList.remove("glow"); void cells[j].offsetWidth; cells[j].classList.add("glow");
+        }, n * 40));
+      }
+    }
+
+    // Confetti when you finish, once per game.
+    let confettiFor = null;
+    function confetti() {
+      const cv = document.getElementById("confetti"), ctx = cv.getContext("2d");
+      cv.width = innerWidth; cv.height = innerHeight;
+      const colors = ["#3f5bd8", "#d6457a", "#f6d77a", "#3bb273", "#f39c6b"];
+      const bits = [...Array(140)].map(() => ({ x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * .5,
+        vx: (Math.random() - .5) * 2, vy: 2 + Math.random() * 3, r: Math.random() * 6.28, vr: (Math.random() - .5) * .2,
+        w: 6 + Math.random() * 6, h: 4 + Math.random() * 4, c: colors[Math.floor(Math.random() * colors.length)] }));
+      const end = Date.now() + 3500;
+      (function frame() {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        for (const b of bits) {
+          b.x += b.vx; b.y += b.vy; b.r += b.vr;
+          ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.r); ctx.fillStyle = b.c;
+          ctx.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); ctx.restore();
+        }
+        if (Date.now() < end) requestAnimationFrame(frame); else ctx.clearRect(0, 0, cv.width, cv.height);
+      })();
     }
 
     function formatTime(ms) {
@@ -460,6 +551,12 @@
     //  - after reconnecting, both sides swap their whole game and merge it (newest change wins).
     // ---------------------------------------------------------------
     const ID_PREFIX = "mvs-sudoku-";
+    // Each browser tab gets its own id, kept across reloads of that tab. The host uses it to tell
+    // "my partner reconnecting" apart from "a second tab trying to join", which used to make
+    // the two tabs kick each other out every couple of seconds.
+    const CLIENT_ID = sessionStorage.getItem("sudoku-client") || Math.random().toString(36).slice(2);
+    sessionStorage.setItem("sudoku-client", CLIENT_ID);
+    let roomFull = 0;           // when the host last told us the room is taken
     let peer = null;
     let peerConn = null;
     let roomCode = null;
@@ -508,6 +605,11 @@
     function receive(msg) {
       lastHeard = Date.now();
       if (msg.type === "ping") return;
+      if (msg.type === "full") {
+        roomFull = Date.now();
+        setStatus("This game is already open in another tab or device. Close that one; I'll keep trying.", false);
+        return;
+      }
       if (msg.type === "set" && msg.id === game.id) setValue(msg.i, msg.v, msg.by, msg.t, true);
       // --- messages from a partner still on the first version of this page ---
       if (msg.type === "set" && msg.id === undefined && game.mode === "coop") setValue(msg.i, msg.v, msg.by, nextT(), true);
@@ -535,8 +637,9 @@
     }
 
     function useConnection(conn) {
-      if (peerConn && peerConn !== conn) peerConn.close();   // only one partner at a time
-      peerConn = conn;
+      const old = peerConn;
+      peerConn = conn;                            // switch first, so closing the old one isn't counted as a drop
+      if (old && old !== conn) { try { old.close(); } catch (e) {} }
       connStarted = Date.now();
       conn.on("open", function () {
         if (peerConn !== conn) return;
@@ -548,7 +651,11 @@
         draw();
       });
       conn.on("data", function (msg) { if (peerConn === conn) receive(msg); });
-      conn.on("close", function () { if (peerConn === conn) dropped("closed"); });
+      conn.on("close", function () {
+        if (peerConn !== conn) return;
+        if (Date.now() - roomFull < 3000) { peerConn = null; return; }   // we were turned away, not dropped
+        dropped("closed");
+      });
       conn.on("error", function (err) { console.warn("connection error", err); });   // close follows if it is fatal
     }
 
@@ -566,7 +673,17 @@
       if (peer) { try { peer.destroy(); } catch (e) {} }
       peerMadeAt = Date.now(); peerDownSince = 0;
       peer = me === "host" ? new Peer(ID_PREFIX + roomCode) : new Peer();
-      peer.on("connection", function (conn) { if (me === "host") useConnection(conn); });
+      peer.on("connection", function (conn) {
+        if (me !== "host") return;
+        const who = conn.metadata && conn.metadata.client;
+        const current = peerConn && peerConn.metadata && peerConn.metadata.client;
+        if (connected() && who !== current && Date.now() - lastHeard < 15000) {
+          // Someone else is already playing with us and is still active: turn the newcomer away.
+          conn.on("open", function () { conn.send({ type: "full" }); setTimeout(() => conn.close(), 1000); });
+          return;
+        }
+        useConnection(conn);
+      });
       peer.on("open", function () { peerDownSince = 0; if (me === "guest") connectToHost(); });
       peer.on("disconnected", function () { if (!peerDownSince) peerDownSince = Date.now(); });
       peer.on("error", function (err) {
@@ -581,7 +698,7 @@
 
     function connectToHost() {
       if (connected() || !peer || peer.destroyed || peer.disconnected || !peer.open) return;
-      useConnection(peer.connect(ID_PREFIX + roomCode, { reliable: true }));
+      useConnection(peer.connect(ID_PREFIX + roomCode, { reliable: true, metadata: { client: CLIENT_ID } }));
     }
 
     // Runs every 2 seconds, and right away when the page comes back on screen.
@@ -609,6 +726,7 @@
         return;
       }
       if (me === "guest") {
+        if (Date.now() - roomFull < 20000) return;
         // A try that hasn't opened after 8 seconds is stuck: start a new one.
         if (peerConn && !peerConn.open && Date.now() - connStarted < 8000) return;
         if (peerConn) { const c = peerConn; peerConn = null; try { c.close(); } catch (e) {} }
