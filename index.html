@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sudoku</title>
+  <style>
+    :root { --cell: min(10vw, 48px); --me: #1565c0; --them: #c2185b; }
+    body  { font-family: sans-serif; text-align: center; background: white; color: black; margin: 0; padding: 12px; }
+    h1 { margin: 4px 0 8px; }
+    #bar { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    #timer { font-size: 28px; font-variant-numeric: tabular-nums; min-width: 90px; }
+    button, select { font-size: 16px; padding: 6px 10px; border: 2px solid black; background: white; border-radius: 6px; cursor: pointer; }
+    button:active { background: #eee; }
+    #board { display: inline-grid; grid-template-columns: repeat(9, var(--cell)); border: 3px solid black; user-select: none; }
+    .cell { width: var(--cell); height: var(--cell); box-sizing: border-box; border: 1px solid #888;
+            font-size: calc(var(--cell) * 0.55); line-height: calc(var(--cell) - 2px); position: relative; }
+    .thick-right  { border-right: 3px solid black; }
+    .thick-bottom { border-bottom: 3px solid black; }
+    .given { font-weight: bold; }
+    .cell:not(.given) { cursor: pointer; }
+    .mine   { color: var(--me); }
+    .theirs { color: var(--them); }
+    .same   { background: #e8eef7; }            /* same row / column / box as my cell */
+    .selected { background: #bbdefb !important; }
+    .partner  { box-shadow: inset 0 0 0 3px var(--them); }
+    .wrong  { background: #ffcdd2 !important; }
+    #pad { display: grid; grid-template-columns: repeat(5, 54px); gap: 6px; justify-content: center; margin: 12px auto; }
+    #pad button { font-size: 22px; padding: 8px 0; }
+    #message { font-size: 20px; min-height: 26px; }
+    #together { border: 2px dashed #888; border-radius: 8px; padding: 10px; max-width: 420px; margin: 10px auto; display: none; }
+    #link { width: 100%; font-size: 14px; padding: 6px; box-sizing: border-box; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #aaa; margin-right: 4px; }
+    .dot.on { background: #2e7d32; }
+  </style>
+</head>
+<body>
+  <h1>Sudoku</h1>
+
+  <div id="bar">
+    <span id="timer">0:00</span>
+    <select id="difficulty">
+      <option value="easy">Easy</option>
+      <option value="medium" selected>Medium</option>
+      <option value="hard">Hard</option>
+    </select>
+    <button id="newGame">New game</button>
+    <button id="check">Check</button>
+    <button id="playTogether">Play together</button>
+  </div>
+
+  <div id="together">
+    <div id="status"><span class="dot"></span>Not connected</div>
+    <p id="shareHelp">Send this link to your partner:</p>
+    <input id="link" readonly>
+    <p><button id="copyLink">Copy link</button></p>
+    <small>Your numbers are <b style="color:var(--me)">blue</b>, your partner's are <b style="color:var(--them)">pink</b>.
+      The pink box shows where your partner is.</small>
+  </div>
+
+  <div id="board"></div>
+  <div id="pad"></div>
+  <p id="message"></p>
+
+  <!-- PeerJS lets two browsers talk directly to each other (WebRTC). No server of our own needed. -->
+  <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+  <script>
+    // ---------------------------------------------------------------
+    // 1. MAKING PUZZLES
+    // A grid is a string of 81 digits, read left to right, top to bottom. 0 = empty.
+    // ---------------------------------------------------------------
+
+    // Can digit d go at position i in grid g (an array of 81 numbers)?
+    function canPlace(g, i, d) {
+      const row = Math.floor(i / 9), col = i % 9;
+      const boxRow = row - row % 3, boxCol = col - col % 3;
+      for (let k = 0; k < 9; k++) {
+        if (g[row * 9 + k] === d) return false;                                   // same row
+        if (g[k * 9 + col] === d) return false;                                   // same column
+        if (g[(boxRow + Math.floor(k / 3)) * 9 + boxCol + k % 3] === d) return false; // same box
+      }
+      return true;
+    }
+
+    function shuffled(list) {
+      const a = list.slice();
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    // Fill every empty square with backtracking: try a digit, go on, undo if stuck.
+    function fillGrid(g) {
+      const i = g.indexOf(0);
+      if (i === -1) return true;                  // no empty square left: done
+      for (const d of shuffled([1,2,3,4,5,6,7,8,9])) {
+        if (canPlace(g, i, d)) {
+          g[i] = d;
+          if (fillGrid(g)) return true;
+          g[i] = 0;
+        }
+      }
+      return false;
+    }
+
+    // Count solutions, but stop at 2 (we only need to know "exactly one?").
+    function countSolutions(g, limit = 2) {
+      const i = g.indexOf(0);
+      if (i === -1) return 1;
+      let count = 0;
+      for (let d = 1; d <= 9 && count < limit; d++) {
+        if (canPlace(g, i, d)) {
+          g[i] = d;
+          count += countSolutions(g, limit - count);
+          g[i] = 0;
+        }
+      }
+      return count;
+    }
+
+    // Make a full solution, then take numbers away while the puzzle still has only one answer.
+    function makePuzzle(difficulty) {
+      const clues = { easy: 40, medium: 32, hard: 26 }[difficulty] || 32;
+      const g = new Array(81).fill(0);
+      fillGrid(g);
+      const solution = g.join("");
+      let left = 81;
+      for (const i of shuffled([...Array(81).keys()])) {
+        if (left <= clues) break;
+        const keep = g[i];
+        g[i] = 0;
+        if (countSolutions(g.slice()) !== 1) g[i] = keep;   // removing it made two answers: put it back
+        else left--;
+      }
+      return { puzzle: g.join(""), solution };
+    }
+
+    // ---------------------------------------------------------------
+    // 2. GAME STATE
+    // Everything both players must agree on lives in "game".
+    // entries[i] = { v: "5", by: "host" or "guest" } for squares someone filled in.
+    // ---------------------------------------------------------------
+    let game = null;
+    let me = "host";           // "host" or "guest" in a two-player game; "host" when playing alone
+    let selected = -1;         // index of my selected square
+    let partnerSel = -1;       // index of my partner's selected square
+    let showCheck = false;
+
+    function newGame(difficulty) {
+      const p = makePuzzle(difficulty);
+      game = { puzzle: p.puzzle, solution: p.solution, entries: {}, difficulty,
+               startedAt: Date.now(), finishedMs: null };
+      selected = -1; partnerSel = -1; showCheck = false;
+      save(); draw();
+    }
+
+    function valueAt(i) {
+      if (game.puzzle[i] !== "0") return game.puzzle[i];
+      return game.entries[i] ? game.entries[i].v : "";
+    }
+
+    function elapsedMs() {
+      return game.finishedMs !== null ? game.finishedMs : Date.now() - game.startedAt;
+    }
+
+    // Put value v ("" to erase) in square i. "fromPartner" stops us echoing it back.
+    function setValue(i, v, by, fromPartner) {
+      if (game.puzzle[i] !== "0" || game.finishedMs !== null) return;
+      if (v) game.entries[i] = { v, by }; else delete game.entries[i];
+      if (!fromPartner) send({ type: "set", i, v, by });
+      checkWin();
+      save(); draw();
+    }
+
+    function checkWin() {
+      for (let i = 0; i < 81; i++) if (valueAt(i) !== game.solution[i]) return;
+      if (game.finishedMs === null) game.finishedMs = Date.now() - game.startedAt;
+    }
+
+    // Keep the game if the page reloads.
+    function save() { localStorage.setItem("sudoku-game", JSON.stringify(game)); }
+    function load() {
+      try { game = JSON.parse(localStorage.getItem("sudoku-game")); } catch (e) { game = null; }
+    }
+
+    // ---------------------------------------------------------------
+    // 3. DRAWING
+    // ---------------------------------------------------------------
+    const board = document.getElementById("board");
+    const cells = [];
+    for (let i = 0; i < 81; i++) {
+      const cell = document.createElement("div");
+      const row = Math.floor(i / 9), col = i % 9;
+      cell.className = "cell";
+      if (col === 2 || col === 5) cell.classList.add("thick-right");
+      if (row === 2 || row === 5) cell.classList.add("thick-bottom");
+      cell.addEventListener("click", function () { select(i); });
+      board.appendChild(cell);
+      cells.push(cell);
+    }
+
+    // Number pad, for phones and tablets.
+    const pad = document.getElementById("pad");
+    for (const label of ["1","2","3","4","5","6","7","8","9","⌫"]) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.addEventListener("click", function () { type(label === "⌫" ? "" : label); });
+      pad.appendChild(b);
+    }
+
+    function sameGroup(a, b) {
+      if (a < 0) return false;
+      const ra = Math.floor(a / 9), ca = a % 9, rb = Math.floor(b / 9), cb = b % 9;
+      return ra === rb || ca === cb ||
+             (Math.floor(ra / 3) === Math.floor(rb / 3) && Math.floor(ca / 3) === Math.floor(cb / 3));
+    }
+
+    // Does the number in square i clash with another number in its row, column or box?
+    function clashes(i) {
+      const v = valueAt(i);
+      if (!v) return false;
+      for (let j = 0; j < 81; j++) if (j !== i && sameGroup(i, j) && valueAt(j) === v) return true;
+      return false;
+    }
+
+    function draw() {
+      const selVal = selected >= 0 ? valueAt(selected) : "";
+      for (let i = 0; i < 81; i++) {
+        const c = cells[i], given = game.puzzle[i] !== "0", e = game.entries[i];
+        c.textContent = valueAt(i);
+        c.classList.toggle("given", given);
+        c.classList.toggle("mine",   !given && !!e && e.by === me);
+        c.classList.toggle("theirs", !given && !!e && e.by !== me);
+        c.classList.toggle("selected", i === selected);
+        c.classList.toggle("same", sameGroup(selected, i) || (selVal !== "" && valueAt(i) === selVal));
+        c.classList.toggle("partner", i === partnerSel && peerConn !== null);
+        const wrong = showCheck ? (!given && e && e.v !== game.solution[i]) : clashes(i) && !given;
+        c.classList.toggle("wrong", !!wrong);
+      }
+      document.getElementById("difficulty").value = game.difficulty || "medium";
+      const msg = document.getElementById("message");
+      if (game.finishedMs !== null) msg.textContent = "Solved in " + formatTime(game.finishedMs) + "! 🎉";
+      else msg.textContent = showCheck ? "Red squares are wrong." : "";
+      drawTimer();
+    }
+
+    function formatTime(ms) {
+      const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+      const two = n => String(n).padStart(2, "0");
+      return h ? h + ":" + two(m) + ":" + two(sec) : m + ":" + two(sec);
+    }
+    function drawTimer() { document.getElementById("timer").textContent = formatTime(elapsedMs()); }
+    setInterval(drawTimer, 500);
+
+    // ---------------------------------------------------------------
+    // 4. INPUT
+    // ---------------------------------------------------------------
+    function select(i) {
+      selected = i;
+      send({ type: "sel", i });
+      draw();
+    }
+
+    function type(v) {
+      if (selected < 0) return;
+      setValue(selected, v, me, false);
+    }
+
+    document.addEventListener("keydown", function (event) {
+      const key = event.key;
+      if (event.target.tagName === "INPUT" || event.target.tagName === "SELECT") return;
+      if (key >= "1" && key <= "9") type(key);
+      else if (key === "Backspace" || key === "Delete" || key === "0") type("");
+      else if (key.startsWith("Arrow")) {
+        let i = selected < 0 ? 40 : selected;
+        if (key === "ArrowUp")    i = (i + 72) % 81;
+        if (key === "ArrowDown")  i = (i + 9) % 81;
+        if (key === "ArrowLeft")  i = i % 9 === 0 ? i + 8 : i - 1;
+        if (key === "ArrowRight") i = i % 9 === 8 ? i - 8 : i + 1;
+        select(i);
+        event.preventDefault();
+      }
+    });
+
+    document.getElementById("newGame").addEventListener("click", function () {
+      if (game.finishedMs === null && Object.keys(game.entries).length > 0 &&
+          !confirm("Start a new game? This one will be lost" + (peerConn ? " for both of you." : "."))) return;
+      newGame(document.getElementById("difficulty").value);
+      send({ type: "game", game, elapsed: elapsedMs() });
+    });
+
+    document.getElementById("check").addEventListener("click", function () {
+      showCheck = !showCheck;
+      draw();
+    });
+
+    // ---------------------------------------------------------------
+    // 5. PLAYING TOGETHER
+    // One player "hosts" a room with a short code. The other opens a link with that code.
+    // PeerJS's free public server only introduces the two browsers; after that
+    // every move goes straight from one device to the other.
+    // ---------------------------------------------------------------
+    const ID_PREFIX = "mvs-sudoku-";
+    let peer = null;
+    let peerConn = null;
+    let roomCode = null;
+
+    function randomCode() {
+      const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";   // no I or O, so they can't be confused with 1 and 0
+      let s = "";
+      for (let i = 0; i < 5; i++) s += letters[Math.floor(Math.random() * letters.length)];
+      return s;
+    }
+
+    function send(msg) {
+      if (peerConn && peerConn.open) peerConn.send(msg);
+    }
+
+    function setStatus(text, on) {
+      document.getElementById("status").innerHTML = '<span class="dot' + (on ? " on" : "") + '"></span>' + text;
+    }
+
+    function showPanel() {
+      document.getElementById("together").style.display = "block";
+      const url = location.origin + location.pathname + "?room=" + roomCode;
+      document.getElementById("link").value = url;
+      document.getElementById("shareHelp").style.display = me === "host" ? "" : "none";
+      history.replaceState(null, "", "?room=" + roomCode);
+    }
+
+    // Messages from my partner.
+    function receive(msg) {
+      if (msg.type === "set") setValue(msg.i, msg.v, msg.by, true);
+      if (msg.type === "sel") { partnerSel = msg.i; draw(); }
+      if (msg.type === "hello" && me === "host") {
+        // Partner just arrived: give them the whole game, with how long it has been running.
+        send({ type: "game", game, elapsed: elapsedMs() });
+        send({ type: "sel", i: selected });
+      }
+      if (msg.type === "game") {
+        game = msg.game;
+        // Each device's clock may be a little different, so rebuild the start time from "elapsed".
+        if (game.finishedMs === null) game.startedAt = Date.now() - msg.elapsed;
+        selected = -1; showCheck = false;
+        save(); draw();
+      }
+    }
+
+    function useConnection(conn) {
+      if (peerConn && peerConn !== conn) peerConn.close();   // only one partner at a time
+      peerConn = conn;
+      conn.on("open", function () {
+        setStatus("Connected: playing together!", true);
+        if (me === "guest") send({ type: "hello" });
+        draw();
+      });
+      conn.on("data", receive);
+      conn.on("close", function () {
+        if (peerConn !== conn) return;
+        peerConn = null; partnerSel = -1;
+        setStatus(me === "host" ? "Partner left. Waiting for them to come back…" : "Lost connection. Reconnecting…", false);
+        draw();
+        if (me === "guest") setTimeout(connectToHost, 2000);
+      });
+    }
+
+    // I am the host: claim the room id and wait for my partner.
+    function host(code) {
+      me = "host"; roomCode = code;
+      localStorage.setItem("sudoku-hosting", code);
+      showPanel();
+      setStatus("Waiting for your partner to open the link…", false);
+      peer = new Peer(ID_PREFIX + code);
+      peer.on("connection", useConnection);
+      peer.on("error", function (err) {
+        if (err.type === "unavailable-id") {
+          // After a reload the server may still remember our old connection. Try again shortly.
+          setStatus("Setting up the room…", false);
+          peer.destroy();
+          setTimeout(function () { host(code); }, 3000);
+        } else setStatus("Problem: " + err.type + ". Try reloading.", false);
+      });
+      peer.on("disconnected", function () { if (!peer.destroyed) peer.reconnect(); });
+    }
+
+    // I am the guest: connect to the host's room.
+    function join(code) {
+      me = "guest"; roomCode = code;
+      showPanel();
+      setStatus("Connecting to your partner…", false);
+      peer = new Peer();
+      peer.on("open", connectToHost);
+      peer.on("error", function (err) {
+        if (err.type === "peer-unavailable") {
+          setStatus("Your partner's game isn't open yet. Trying again…", false);
+          setTimeout(connectToHost, 3000);
+        } else setStatus("Problem: " + err.type + ". Try reloading.", false);
+      });
+      peer.on("disconnected", function () { if (!peer.destroyed) peer.reconnect(); });
+    }
+
+    function connectToHost() {
+      if (peerConn && peerConn.open) return;
+      if (!peer || peer.destroyed || peer.disconnected) return;
+      useConnection(peer.connect(ID_PREFIX + roomCode, { reliable: true }));
+    }
+
+    document.getElementById("playTogether").addEventListener("click", function () {
+      if (roomCode) { showPanel(); return; }
+      host(localStorage.getItem("sudoku-hosting") || randomCode());
+    });
+
+    document.getElementById("copyLink").addEventListener("click", function () {
+      const input = document.getElementById("link");
+      input.select();
+      navigator.clipboard ? navigator.clipboard.writeText(input.value) : document.execCommand("copy");
+      this.textContent = "Copied!";
+      setTimeout(() => this.textContent = "Copy link", 1500);
+    });
+
+    // ---------------------------------------------------------------
+    // 6. START
+    // ---------------------------------------------------------------
+    load();
+    if (!game || !game.solution) newGame("medium"); else draw();
+
+    const urlRoom = new URLSearchParams(location.search).get("room");
+    if (urlRoom) {
+      const code = urlRoom.toUpperCase();
+      if (code === localStorage.getItem("sudoku-hosting")) host(code); else join(code);
+    }
+  </script>
+</body>
+</html>
