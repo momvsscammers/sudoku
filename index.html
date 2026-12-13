@@ -31,7 +31,10 @@
     #message { font-size: 20px; min-height: 52px; }
     #together { border: 2px dashed #888; border-radius: 8px; padding: 10px; max-width: 420px; margin: 10px auto; display: none; }
     #link { width: 100%; font-size: 14px; padding: 6px; box-sizing: border-box; }
-    #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 22px; line-height: 22px; }
+    /* Floats in the bottom-left corner, so changes never move the page. */
+    #status { position: fixed; left: 8px; bottom: 8px; max-width: 70vw; white-space: nowrap; overflow: hidden;
+              text-overflow: ellipsis; font-size: 12px; padding: 3px 8px; background: rgba(255,255,255,.9);
+              border: 1px solid #ccc; border-radius: 12px; display: none; z-index: 5; }
     .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #aaa; margin-right: 4px; }
     .dot.on { background: #2e7d32; }
     #vsInfo { display: none; max-width: 440px; margin: 0 auto 10px; text-align: left; font-size: 15px; }
@@ -63,8 +66,13 @@
     <button id="playTogether">Play together</button>
   </div>
 
+
+  <div id="vsInfo"></div>
+  <div id="board"></div>
+  <div id="pad"></div>
+  <p id="message"></p>
+  <div id="countdown"></div>
   <div id="together">
-    <div id="status"><span class="dot"></span>Not connected</div>
     <p id="shareHelp">Send this link to your partner:</p>
     <input id="link" readonly>
     <p><button id="copyLink">Copy link</button></p>
@@ -72,12 +80,7 @@
       Your numbers are <b style="color:var(--me)">blue</b>, your partner's are <b style="color:var(--them)">pink</b>.
       The pink box shows where your partner is.</small>
   </div>
-
-  <div id="vsInfo"></div>
-  <div id="board"></div>
-  <div id="pad"></div>
-  <p id="message"></p>
-  <div id="countdown"></div>
+  <div id="status"><span class="dot"></span>Not connected</div>
 
   <!-- PeerJS lets two browsers talk directly to each other (WebRTC). No server of our own needed. -->
   <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
@@ -486,6 +489,7 @@
 
     function showPanel() {
       document.getElementById("together").style.display = "block";
+      document.getElementById("status").style.display = "block";
       const url = location.origin + location.pathname + "?room=" + roomCode;
       document.getElementById("link").value = url;
       document.getElementById("shareHelp").style.display = me === "host" ? "" : "none";
