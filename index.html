@@ -228,6 +228,29 @@
     function save() { localStorage.setItem("sudoku-game2", JSON.stringify(game)); }
     function load() {
       try { game = JSON.parse(localStorage.getItem("sudoku-game2")); } catch (e) { game = null; }
+      if (!game) {
+        // A game saved by the first version of this page: carry it over.
+        try { const old = JSON.parse(localStorage.getItem("sudoku-game")); if (old && old.solution) game = fromOld(old, 0); } catch (e) {}
+      }
+    }
+
+    // Turn a game from the first version of this page into the new shape.
+    // The id comes from the puzzle itself, so both players get the same id.
+    function fromOld(old, elapsed) {
+      const g = { id: "v1-" + old.puzzle, puzzle: old.puzzle, solution: old.solution,
+                  difficulty: old.difficulty || "medium", mode: "coop",
+                  startedAt: elapsed ? Date.now() - elapsed : old.startedAt,
+                  boards: { shared: {}, host: {}, guest: {} },
+                  finished: { shared: old.finishedMs ?? null, host: null, guest: null } };
+      for (const i in old.entries || {}) g.boards.shared[i] = { v: old.entries[i].v, by: old.entries[i].by, t: 1 };
+      return g;
+    }
+    // And back, for a partner whose page is still the first version.
+    function toOld(g) {
+      const entries = {};
+      for (const i in g.boards.shared) if (g.boards.shared[i].v) entries[i] = { v: g.boards.shared[i].v, by: g.boards.shared[i].by };
+      return { puzzle: g.puzzle, solution: g.solution, entries, difficulty: g.difficulty,
+               startedAt: g.startedAt, finishedMs: g.finished.shared };
     }
 
     // ---------------------------------------------------------------
@@ -458,6 +481,14 @@
       lastHeard = Date.now();
       if (msg.type === "ping") return;
       if (msg.type === "set" && msg.id === game.id) setValue(msg.i, msg.v, msg.by, msg.t, true);
+      // --- messages from a partner still on the first version of this page ---
+      if (msg.type === "set" && msg.id === undefined && game.mode === "coop") setValue(msg.i, msg.v, msg.by, Date.now(), true);
+      if (msg.type === "hello" && !msg.v2 && me === "host" && game.mode === "coop")
+        send({ type: "game", game: toOld(game), elapsed: Date.now() - game.startedAt });
+      if (msg.type === "game") {
+        const g = fromOld(msg.game, msg.elapsed);
+        if (g.id === game.id) { mergeGame(g); save(); draw(); } else adopt(g, msg.elapsed);
+      }
       if (msg.type === "sel") { partnerSel = msg.i; draw(); }
       if (msg.type === "new") adopt(msg.game, msg.elapsed);
       if (msg.type === "done" && msg.id === game.id) {
@@ -484,6 +515,7 @@
         lastHeard = Date.now();
         setStatus("Connected: playing together!", true);
         send({ type: "sync", game, elapsed: Date.now() - game.startedAt });
+        if (me === "guest") send({ type: "hello", v2: true });   // a first-version host only answers "hello"
         send({ type: "sel", i: selected });
         draw();
       });
