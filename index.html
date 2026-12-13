@@ -195,11 +195,23 @@
     function counting() { return Date.now() < game.startedAt; }
 
     // Put value v ("" to erase) in square i, on the board of player "by".
+    // "t" is not the clock time: phones' clocks can be seconds apart, which made one player's
+    // typing look "older" than the other's and get thrown away. Instead each change gets a number
+    // one higher than any change this device has seen (a "Lamport clock").
+    let lastT = 0;
+    function nextT() { lastT = Math.max(lastT + 1, Date.now()); return lastT; }
+    function newer(a, b) {                       // is change a newer than change b?
+      if (!b) return true;
+      if (a.t !== b.t) return a.t > b.t;
+      return a.by > b.by;                         // exact tie: same answer on both devices
+    }
+
     function setValue(i, v, by, t, fromPartner) {
       const key = boardKey(by);
       if (game.puzzle[i] !== "0" || game.finished[key] !== null) return;
+      lastT = Math.max(lastT, t);
       const old = game.boards[key][i];
-      if (old && old.t > t) return;               // something newer already happened here
+      if (!newer({ t, by }, old)) return;         // something newer already happened here
       game.boards[key][i] = { v, by, t };
       if (!fromPartner) send({ type: "set", id: game.id, i, v, by, t });
       // A player's own device decides when their board is finished, then tells the other.
@@ -219,7 +231,10 @@
     function mergeGame(other) {
       for (const key of ["shared", "host", "guest"]) {
         const mine = game.boards[key], theirs = other.boards[key] || {};
-        for (const i in theirs) if (!mine[i] || theirs[i].t > mine[i].t) mine[i] = theirs[i];
+        for (const i in theirs) {
+          lastT = Math.max(lastT, theirs[i].t);
+          if (newer(theirs[i], mine[i])) mine[i] = theirs[i];
+        }
         if (game.finished[key] === null && other.finished[key] !== null) game.finished[key] = other.finished[key];
       }
     }
@@ -392,7 +407,9 @@
 
     function type(v) {
       if (selected < 0 || counting()) return;
-      setValue(selected, v, me, Date.now(), false);
+      const old = myBoard()[selected];
+      if (old) lastT = Math.max(lastT, old.t);    // my change must beat whatever is in the square now
+      setValue(selected, v, me, nextT(), false);
     }
 
     document.addEventListener("keydown", function (event) {
@@ -482,7 +499,7 @@
       if (msg.type === "ping") return;
       if (msg.type === "set" && msg.id === game.id) setValue(msg.i, msg.v, msg.by, msg.t, true);
       // --- messages from a partner still on the first version of this page ---
-      if (msg.type === "set" && msg.id === undefined && game.mode === "coop") setValue(msg.i, msg.v, msg.by, Date.now(), true);
+      if (msg.type === "set" && msg.id === undefined && game.mode === "coop") setValue(msg.i, msg.v, msg.by, nextT(), true);
       if (msg.type === "hello" && !msg.v2 && me === "host" && game.mode === "coop")
         send({ type: "game", game: toOld(game), elapsed: Date.now() - game.startedAt });
       if (msg.type === "game") {
