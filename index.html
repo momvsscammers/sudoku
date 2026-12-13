@@ -27,6 +27,7 @@
     .wrong  { background: #ffcdd2 !important; }
     #pad { display: grid; grid-template-columns: repeat(5, 54px); gap: 6px; justify-content: center; margin: 12px auto; }
     #pad button { font-size: 22px; padding: 8px 0; }
+    #pad button.done { color: #bbb; border-color: #ddd; background: #f4f4f4; }
     #message { font-size: 20px; min-height: 52px; }
     #together { border: 2px dashed #888; border-radius: 8px; padding: 10px; max-width: 420px; margin: 10px auto; display: none; }
     #link { width: 100%; font-size: 14px; padding: 6px; box-sizing: border-box; }
@@ -59,7 +60,6 @@
       <option value="vs">VS (race)</option>
     </select>
     <button id="newGame">New game</button>
-    <button id="check">Check</button>
     <button id="playTogether">Play together</button>
   </div>
 
@@ -287,11 +287,13 @@
 
     // Number pad, for phones and tablets.
     const pad = document.getElementById("pad");
+    const padButtons = [];
     for (const label of ["1","2","3","4","5","6","7","8","9","⌫"]) {
       const b = document.createElement("button");
       b.textContent = label;
       b.addEventListener("click", function () { type(label === "⌫" ? "" : label); });
       pad.appendChild(b);
+      padButtons.push(b);
     }
 
     function sameGroup(a, b) {
@@ -334,10 +336,16 @@
         c.classList.toggle("selected", i === selected);
         c.classList.toggle("same", sameGroup(selected, i) || (selVal !== "" && valueAt(i) === selVal));
         c.classList.toggle("partner", !vs && i === partnerSel && connected());
-        const wrong = showCheck ? (!given && e && e.v && e.v !== game.solution[i]) : clashes(i) && !given;
+        const wrong = !given && e && e.v && e.v !== game.solution[i];   // wrong squares turn red right away
         c.classList.toggle("wrong", !!wrong);
       }
-      document.getElementById("check").disabled = vs;     // no peeking at the answer in a race
+      // Grey out a number on the pad once all nine of it are on the board correctly.
+      padButtons.forEach(function (b, n) {
+        if (n === 9) return;
+        let placed = 0;
+        for (let i = 0; i < 81; i++) if (valueAt(i) === b.textContent && game.solution[i] === b.textContent) placed++;
+        b.classList.toggle("done", placed === 9);
+      });
       drawVsInfo();
       drawMessage();
       drawTimer();
@@ -362,7 +370,7 @@
       const msg = document.getElementById("message");
       if (game.mode !== "vs") {
         const f = game.finished.shared;
-        msg.textContent = f !== null ? "Solved in " + formatTime(f) + "! 🎉" : showCheck ? "Red squares are wrong." : "";
+        msg.textContent = f !== null ? "Solved in " + formatTime(f) + "! 🎉" : "";
         return;
       }
       const mine = game.finished[me], theirs = game.finished[them()];
@@ -435,10 +443,7 @@
       send({ type: "new", game, elapsed: Date.now() - game.startedAt });
     });
 
-    document.getElementById("check").addEventListener("click", function () {
-      showCheck = !showCheck;
-      draw();
-    });
+
 
     // ---------------------------------------------------------------
     // 5. PLAYING TOGETHER
