@@ -27,9 +27,10 @@
     .wrong  { background: #ffcdd2 !important; }
     #pad { display: grid; grid-template-columns: repeat(5, 54px); gap: 6px; justify-content: center; margin: 12px auto; }
     #pad button { font-size: 22px; padding: 8px 0; }
-    #message { font-size: 20px; min-height: 26px; }
+    #message { font-size: 20px; min-height: 52px; }
     #together { border: 2px dashed #888; border-radius: 8px; padding: 10px; max-width: 420px; margin: 10px auto; display: none; }
     #link { width: 100%; font-size: 14px; padding: 6px; box-sizing: border-box; }
+    #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 22px; line-height: 22px; }
     .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #aaa; margin-right: 4px; }
     .dot.on { background: #2e7d32; }
     #vsInfo { display: none; max-width: 440px; margin: 0 auto 10px; text-align: left; font-size: 15px; }
@@ -354,8 +355,7 @@
                (100 * n / empty) + '%;background:' + color + '"></div></div><span class="count">' +
                (f !== null ? "✔ " + formatTime(f) : n + " / " + empty) + '</span></div>';
       };
-      box.innerHTML = row("You", me, "var(--me)") + (connected() || game.finished[them()] !== null || filledCount(them()) ?
-                      row("Partner", them(), "var(--them)") : "");
+      box.innerHTML = row("You", me, "var(--me)") + row("Partner", them(), "var(--them)");   // always both rows, so nothing jumps
     }
 
     function drawMessage() {
@@ -474,7 +474,9 @@
     }
 
     function setStatus(text, on) {
-      document.getElementById("status").innerHTML = '<span class="dot' + (on ? " on" : "") + '"></span>' + text;
+      const el = document.getElementById("status");
+      el.innerHTML = '<span class="dot' + (on ? " on" : "") + '"></span>' + text;
+      el.title = text;                            // full text on hover; the line itself never wraps, so nothing jumps
     }
 
     function showPanel() {
