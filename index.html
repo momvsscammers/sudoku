@@ -537,16 +537,17 @@
         draw();
       });
       conn.on("data", function (msg) { if (peerConn === conn) receive(msg); });
-      conn.on("close", function () { if (peerConn === conn) dropped(); });
-      conn.on("error", function () { if (peerConn === conn) dropped(); });
+      conn.on("close", function () { if (peerConn === conn) dropped("closed"); });
+      conn.on("error", function (err) { console.warn("connection error", err); });   // close follows if it is fatal
     }
 
-    function dropped() {
+    function dropped(reason) {
+      console.warn("dropped:", reason);
       const conn = peerConn;
       peerConn = null; partnerSel = -1;
       if (conn) { try { conn.close(); } catch (e) {} }
-      setStatus(me === "host" ? "Partner disconnected. Waiting for them to come back… (your game is saved)"
-                              : "Reconnecting… (your game is saved)", false);
+      setStatus((me === "host" ? "Partner disconnected. Waiting for them to come back…" : "Reconnecting…") +
+                " (your game is saved) [" + reason + "]", false);
       draw();
     }
 
@@ -558,9 +559,11 @@
       peer.on("open", function () { peerDownSince = 0; if (me === "guest") connectToHost(); });
       peer.on("disconnected", function () { if (!peerDownSince) peerDownSince = Date.now(); });
       peer.on("error", function (err) {
+        console.warn("peer error:", err.type);
+        if (connected()) return;                  // the game link is fine; the watchdog sorts the rest out
         if (err.type === "unavailable-id") setStatus("Setting up the room…", false);           // old connection still remembered; watchdog retries
         else if (err.type === "peer-unavailable") { setStatus("Waiting for your partner's game to open…", false); connStarted = 0; }
-        else if (!connected()) setStatus("Reconnecting… (" + err.type + ")", false);
+        else setStatus("Reconnecting… (" + err.type + ")", false);
         if (err.type === "unavailable-id") { try { peer.destroy(); } catch (e) {} }
       });
     }
@@ -575,7 +578,13 @@
       if (!roomCode) return;
       if (connected()) {
         send({ type: "ping" });
-        if (Date.now() - lastHeard > 10000) dropped();     // silent for 10 seconds: treat as gone
+        // Silence alone isn't proof: a phone that is busy or dimmed can go quiet for a while.
+        // Only give up when the direct link itself also says it is broken, or after 45 quiet seconds.
+        const quiet = Date.now() - lastHeard;
+        const pc = peerConn.peerConnection;
+        const state = pc ? (pc.connectionState || pc.iceConnectionState) : "unknown";
+        const linkOk = state === "connected" || state === "completed";
+        if ((quiet > 15000 && !linkOk) || quiet > 45000) dropped("no answer, link " + state);
         return;
       }
       if (!peer || peer.destroyed) {
