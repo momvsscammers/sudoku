@@ -96,6 +96,38 @@
     #countdown { font-family: Fraunces, Georgia, serif; font-size: 96px; position: fixed; inset: 0; display: none;
                  align-items: center; justify-content: center; background: var(--veil); pointer-events: none; }
     #confetti { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+    #side, #picker { display: none; }
+
+    /* ---------- TV mode (?tv): big board on the left, QR code for the phones on the right ---------- */
+    body.tv { height: 100vh; overflow: hidden; padding: 0; display: flex; align-items: center; justify-content: center;
+              gap: 5vh; cursor: none; --cell: min(10vh, 6.2vw); --gap: 1vh; }
+    body.tv h1, body.tv #bar, body.tv #pad, body.tv #together, body.tv #message, body.tv #theme,
+    body.tv #vsInfo, body.tv #status { display: none !important; }
+    body.tv #board { border-radius: 2.4vh; }
+    body.tv .box { border-radius: 1.6vh; }
+    body.tv .selected { box-shadow: inset 0 0 0 0.5vh var(--me); }
+    body.tv #side { display: flex; flex-direction: column; align-items: center; gap: 1.8vh; width: 30vw; }
+    body.tv #side h2 { font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 7vh; margin: 0; }
+    body.tv #tvTimer { font-size: 8vh; font-weight: 800; font-variant-numeric: tabular-nums; }
+    body.tv #tvMsg { font-size: 3vh; font-weight: 700; min-height: 3.6vh; color: var(--gold); }
+    :root.dark body.tv #tvMsg { color: #f6d77a; }
+    body.tv #qr { background: white; padding: 1.4vh; border-radius: 1.4vh; line-height: 0; }
+    body.tv #qr svg { width: 24vh; height: 24vh; }
+    body.tv #joinText { font-size: 2.6vh; color: var(--muted); font-weight: 700; }
+    body.tv #roomCode { font-size: 5vh; font-weight: 800; letter-spacing: 0.25em; }
+    body.tv #players { font-size: 2.6vh; font-weight: 700; display: flex; gap: 2vh; flex-wrap: wrap; justify-content: center; }
+    body.tv #players .dot { width: 2vh; height: 2vh; vertical-align: middle; margin-right: 0.6vh; }
+    body.tv #side .buttons { display: flex; gap: 1vh; flex-wrap: wrap; justify-content: center; }
+    body.tv #side button { font-size: 2.6vh; padding: 1vh 2vh; }
+    body.tv #side button:focus { outline: 0.5vh solid #f6d77a; }
+    body.tv #help { font-size: 2vh; color: var(--muted); max-width: 28vw; }
+    /* Number picker that pops up when you press OK on the remote */
+    body.tv #picker.open { display: grid; position: fixed; z-index: 8; grid-template-columns: repeat(3, 11vh); gap: 1vh;
+              padding: 2vh; background: var(--paper); border: 0.4vh solid #f6d77a; border-radius: 2vh;
+              left: 50%; top: 50%; transform: translate(-50%, -50%); box-shadow: 0 2vh 6vh rgba(0,0,0,.5); }
+    #picker div { font-size: 6vh; font-weight: 800; height: 11vh; line-height: 11vh; border-radius: 1.4vh; background: var(--tint); }
+    #picker div.erase { grid-column: span 3; font-size: 3.5vh; }
+    #picker div.on { background: #f6d77a; color: #222838; }
   </style>
 </head>
 <body>
@@ -134,8 +166,28 @@
   <canvas id="confetti"></canvas>
   <div id="status"><span class="dot"></span>Not connected</div>
 
+  <!-- Only shown on the TV (?tv) -->
+  <div id="side">
+    <h2>Sudoku</h2>
+    <div id="tvTimer">0:00</div>
+    <div id="tvMsg"></div>
+    <div id="qr"></div>
+    <div id="joinText">Scan to play on your phone</div>
+    <div id="roomCode"></div>
+    <div id="players"></div>
+    <div class="buttons">
+      <button data-new="easy">New easy</button>
+      <button data-new="medium">New medium</button>
+      <button data-new="hard">New hard</button>
+    </div>
+    <div id="help">Remote: arrows move, OK picks a number, Back closes. Right from the board reaches these buttons.</div>
+  </div>
+  <div id="picker"></div>
+
   <!-- PeerJS lets two browsers talk directly to each other (WebRTC). No server of our own needed. -->
   <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+  <!-- Draws the QR code on the TV -->
+  <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
   <script>
     // ---------------------------------------------------------------
     // 1. MAKING PUZZLES
@@ -218,6 +270,13 @@
     // Each square someone touched looks like { v: "5", by: "host", t: time it was typed }.
     // An erased square keeps v: "" so the erase can win over an older number when we merge.
     // ---------------------------------------------------------------
+    // TV mode: ?tv is the big-screen page. The TV hosts its own room and any number of phones join it
+    // (by scanning its QR code, whose link carries &t=1). Rooms hosted by a phone stay two-player.
+    const params = new URLSearchParams(location.search);
+    const TV = params.has("tv");
+    const TV_ROOM = params.has("t");           // I am a phone in a TV's room
+    if (TV) document.body.classList.add("tv");
+
     let game = null;
     let me = "host";           // "host" or "guest" in a two-player game; "host" when playing alone
     let selected = -1;         // index of my selected square
@@ -225,10 +284,13 @@
     let showCheck = false;
 
     const them = () => me === "host" ? "guest" : "host";
+    // Who my numbers belong to. In a TV room every phone is a "guest", so each gets its own name.
+    const myId = () => (TV_ROOM && me === "guest") ? "g-" + CLIENT_ID : me;
     const boardKey = who => game.mode === "vs" ? who : "shared";
     const myBoard = () => game.boards[boardKey(me)];
 
     function newGame(difficulty, mode) {
+      if (TV || TV_ROOM) mode = "coop";          // the TV shows one shared board
       const p = makePuzzle(difficulty);
       game = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
                puzzle: p.puzzle, solution: p.solution, difficulty, mode,
@@ -236,7 +298,7 @@
                startedAt: Date.now() + (mode === "vs" ? 3000 : 0),
                boards: { shared: {}, host: {}, guest: {} },
                finished: { shared: null, host: null, guest: null } };
-      selected = -1; partnerSel = -1; showCheck = false;
+      selected = TV ? 40 : -1; partnerSel = -1; showCheck = false;
       syncMenus(); save(); draw();
     }
 
@@ -297,10 +359,11 @@
     }
 
     // Keep the game if the page reloads.
-    function save() { localStorage.setItem("sudoku-game2", JSON.stringify(game)); }
+    const SAVE_KEY = TV ? "sudoku-tv-game" : "sudoku-game2";
+    function save() { localStorage.setItem(SAVE_KEY, JSON.stringify(game)); }
     function load() {
-      try { game = JSON.parse(localStorage.getItem("sudoku-game2")); } catch (e) { game = null; }
-      if (!game) {
+      try { game = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { game = null; }
+      if (!game && !TV) {
         // A game saved by the first version of this page: carry it over.
         try { const old = JSON.parse(localStorage.getItem("sudoku-game")); if (old && old.solution) game = fromOld(old, 0); } catch (e) {}
       }
@@ -391,6 +454,7 @@
       const vs = game.mode === "vs", board = myBoard();
       const selVal = selected >= 0 ? valueAt(selected) : "";
       document.getElementById("board").classList.toggle("hidden-board", counting());
+      const cursors = TV ? tvCursors() : {};
       for (let i = 0; i < 81; i++) {
         const c = cells[i], given = game.puzzle[i] !== "0", e = board[i];
         const v = valueAt(i);
@@ -399,8 +463,13 @@
           if (v && !given) { c.classList.remove("pop"); void c.offsetWidth; c.classList.add("pop"); }
         }
         c.classList.toggle("given", given);
-        c.classList.toggle("mine",   !given && !!e && e.by === me);
-        c.classList.toggle("theirs", !given && !!e && e.by !== me);
+        c.classList.toggle("mine",   !given && !!e && e.by === myId());
+        c.classList.toggle("theirs", !given && !!e && e.by !== myId());
+        if (TV) {                                  // on the TV every phone has its own color
+          c.style.color = (!given && e && e.v) ? tvColor(e.by) : "";
+          c.style.boxShadow = cursors[i] && i !== selected ? "inset 0 0 0 0.5vh " + cursors[i] : "";
+          c.style.borderRadius = cursors[i] ? "1vh" : "";
+        }
         c.classList.toggle("selected", i === selected);
         c.classList.toggle("same", sameGroup(selected, i) || (selVal !== "" && valueAt(i) === selVal));
         c.classList.toggle("partner", !vs && i === partnerSel && connected());
@@ -418,6 +487,7 @@
       });
       drawVsInfo();
       drawMessage();
+      if (TV) drawTvSide();
       if (myFinish() !== null && confettiFor !== game.id) {
         // Only for a game finished just now, not one that was already done when the page loaded.
         if (confettiFor !== null || Date.now() - game.startedAt - myFinish() < 5000) confetti();
@@ -508,6 +578,7 @@
         cd.style.display = "none";
         document.getElementById("timer").textContent = formatTime(elapsedMs());
       }
+      document.getElementById("tvTimer").textContent = document.getElementById("timer").textContent;
       if (wasCounting && !counting()) { wasCounting = false; draw(); }   // countdown over: show the numbers
       if (counting()) wasCounting = true;
     }
@@ -518,7 +589,7 @@
     // ---------------------------------------------------------------
     function select(i) {
       selected = i;
-      send({ type: "sel", i });
+      if (!TV) send({ type: "sel", i });          // the TV's own cursor would only confuse the phones
       draw();
     }
 
@@ -526,16 +597,18 @@
       if (selected < 0 || counting()) return;
       const old = myBoard()[selected];
       if (old) lastT = Math.max(lastT, old.t);    // my change must beat whatever is in the square now
-      setValue(selected, v, me, nextT(), false);
+      setValue(selected, v, myId(), nextT(), false);
     }
 
     document.addEventListener("keydown", function (event) {
       const key = event.key;
       if (event.target.tagName === "INPUT" || event.target.tagName === "SELECT") return;
+      if (TV && tvKey(event)) return;
       if (key >= "1" && key <= "9") type(key);
       else if (key === "Backspace" || key === "Delete" || key === "0") type("");
       else if (key.startsWith("Arrow")) {
         let i = selected < 0 ? 40 : selected;
+        if (TV && key === "ArrowRight" && i % 9 === 8) { sideButtons()[0].focus(); event.preventDefault(); return; }
         if (key === "ArrowUp")    i = (i + 72) % 81;
         if (key === "ArrowDown")  i = (i + 9) % 81;
         if (key === "ArrowLeft")  i = i % 9 === 0 ? i + 8 : i - 1;
@@ -589,7 +662,11 @@
 
     function connected() { return !!(peerConn && peerConn.open); }
 
-    function send(msg) {
+    function send(msg, except) {
+      if (TV && me === "host") {                  // the TV talks to every phone in its room
+        for (const id in tvGuests) if (id !== except && tvGuests[id].open) { try { tvGuests[id].send(msg); } catch (e) {} }
+        return;
+      }
       if (connected()) { try { peerConn.send(msg); } catch (e) { /* the watchdog will fix it */ } }
     }
 
@@ -605,7 +682,8 @@
       const url = location.origin + location.pathname + "?room=" + roomCode;
       document.getElementById("link").value = url;
       document.getElementById("shareHelp").style.display = me === "host" ? "" : "none";
-      history.replaceState(null, "", "?room=" + roomCode);
+      if (TV) { showTvRoom(); return; }
+      history.replaceState(null, "", "?room=" + roomCode + (TV_ROOM ? "&t=1" : ""));
     }
 
     function adopt(newGameState, elapsed) {
@@ -690,6 +768,7 @@
       peer = me === "host" ? new Peer(ID_PREFIX + roomCode) : new Peer();
       peer.on("connection", function (conn) {
         if (me !== "host") return;
+        if (TV) { acceptTvGuest(conn); return; }
         const who = conn.metadata && conn.metadata.client;
         const current = peerConn && peerConn.metadata && peerConn.metadata.client;
         if (connected() && who !== current && Date.now() - lastHeard < 15000) {
@@ -758,7 +837,7 @@
 
     function startRoom(code, role) {
       me = role; roomCode = code;
-      if (role === "host") localStorage.setItem("sudoku-hosting", code);
+      if (role === "host") localStorage.setItem(TV ? "sudoku-tv-hosting" : "sudoku-hosting", code);
       showPanel();
       setStatus(role === "host" ? "Waiting for your partner to open the link…" : "Connecting to your partner…", false);
       makePeer();
@@ -791,12 +870,165 @@
     applyTheme(savedTheme ? savedTheme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
 
     // ---------------------------------------------------------------
-    // 6. START
+    // 6. TV MODE
     // ---------------------------------------------------------------
-    load();
-    if (!game || !game.boards) newGame("medium", "coop"); else { syncMenus(); draw(); }
+    const tvGuests = {};       // TV host: { phone's client id: connection }
+    const tvSels = {};         // TV host: { phone's client id: its selected square }
+    const tvOrder = [];        // phones in the order they first played, for their colors
+    const TV_COLORS = ["#8da2ff", "#ff8fb5", "#7fd6a0", "#ffb86b", "#6fd3e0", "#d6a6ff"];
+    const COLOR_NAMES = ["Blue", "Pink", "Green", "Orange", "Teal", "Purple"];
+    function tvSlot(id) { if (!tvOrder.includes(id)) tvOrder.push(id); return tvOrder.indexOf(id) % TV_COLORS.length; }
+    function tvColor(by) { return by === "host" ? "#e7e3da" : TV_COLORS[tvSlot(by)]; }
+    function tvCursors() {
+      const out = {};
+      for (const id in tvSels) if (tvGuests[id] && tvSels[id] >= 0) out[tvSels[id]] = tvColor("g-" + id);
+      return out;
+    }
 
-    const urlRoom = new URLSearchParams(location.search).get("room");
+    function drawTvSide() {
+      document.getElementById("tvMsg").textContent = tvNote || document.getElementById("message").textContent;
+      const ids = Object.keys(tvGuests);
+      document.getElementById("players").innerHTML = ids.length
+        ? ids.map(id => '<span><span class="dot" style="background:' + tvColor("g-" + id) + '"></span>' +
+                        COLOR_NAMES[tvSlot("g-" + id)] + '</span>').join("")
+        : "<span>No phones yet</span>";
+    }
+
+    function showTvRoom() {
+      const join = location.origin + location.pathname + "?room=" + roomCode + "&t=1";
+      document.getElementById("roomCode").textContent = roomCode;
+      if (window.qrcode) {
+        const qr = qrcode(0, "M");
+        qr.addData(join);
+        qr.make();
+        document.getElementById("qr").innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0 });
+      }
+    }
+
+    // A phone joined the TV's room. Everything it sends is used here and passed on to the other phones.
+    function acceptTvGuest(conn) {
+      const id = (conn.metadata && conn.metadata.client) || Math.random().toString(36).slice(2);
+      if (tvGuests[id] && tvGuests[id] !== conn) { try { tvGuests[id].close(); } catch (e) {} }
+      tvGuests[id] = conn;
+      conn.lastHeard = Date.now();
+      conn.on("open", function () {
+        conn.send({ type: "sync", game, elapsed: Date.now() - game.startedAt });
+        tvSlot("g-" + id);
+        draw();
+      });
+      conn.on("data", function (msg) {
+        if (tvGuests[id] !== conn) return;
+        conn.lastHeard = Date.now();
+        if (msg.type === "ping" || msg.type === "hello") return;
+        if (msg.type === "sel") { tvSels[id] = msg.i; send(msg, id); draw(); return; }
+        receive(msg);
+        if (msg.type === "sync") send({ type: "sync", game, elapsed: Date.now() - game.startedAt });   // everyone gets the merged game
+        else send(msg, id);
+      });
+      conn.on("close", function () {
+        if (tvGuests[id] !== conn) return;
+        delete tvGuests[id]; delete tvSels[id];
+        draw();
+      });
+    }
+    // Phones ping every 2 seconds; the TV pings back, and lets go of a phone silent for 45 seconds.
+    setInterval(function () {
+      if (!TV || me !== "host") return;
+      for (const id in tvGuests) {
+        const c = tvGuests[id];
+        if (Date.now() - c.lastHeard > 45000) { delete tvGuests[id]; delete tvSels[id]; try { c.close(); } catch (e) {} draw(); }
+        else if (c.open) { try { c.send({ type: "ping" }); } catch (e) {} }
+      }
+    }, 2000);
+
+    // --- the remote: a number picker over the board, and the buttons beside it ---
+    const picker = document.getElementById("picker");
+    const pickerCells = ["1","2","3","4","5","6","7","8","9","Erase"].map(function (label) {
+      const d = document.createElement("div");
+      d.textContent = label;
+      if (label === "Erase") d.className = "erase";
+      picker.appendChild(d);
+      return d;
+    });
+    let pickerOn = -1;          // -1 = closed, 0..8 = the numbers 1..9, 9 = Erase
+    function drawPicker() {
+      picker.classList.toggle("open", pickerOn >= 0);
+      pickerCells.forEach((d, k) => d.classList.toggle("on", k === pickerOn));
+    }
+    function openPicker() {
+      if (selected < 0 || game.puzzle[selected] !== "0" || myFinish() !== null || counting()) return;
+      const v = valueAt(selected);
+      pickerOn = v ? Number(v) - 1 : 4;
+      drawPicker();
+    }
+    function closePicker() { pickerOn = -1; drawPicker(); }
+    const sideButtons = () => Array.from(document.querySelectorAll("#side button"));
+    const isBack = e => ["Escape", "GoBack", "BrowserBack"].includes(e.key) || [4, 461, 10009].includes(e.keyCode);
+    const isOk = e => e.key === "Enter" || e.key === " " || e.keyCode === 23;
+
+    // Returns true when the TV used the key.
+    function tvKey(event) {
+      const key = event.key;
+      if (pickerOn >= 0) {
+        event.preventDefault();
+        let p = pickerOn;
+        if (key >= "1" && key <= "9") { type(key); closePicker(); return true; }
+        if (isOk(event)) { type(p === 9 ? "" : String(p + 1)); closePicker(); return true; }
+        if (isBack(event)) { closePicker(); return true; }
+        if (key === "ArrowLeft"  && p < 9 && p % 3 > 0) p--;
+        if (key === "ArrowRight" && p < 9 && p % 3 < 2) p++;
+        if (key === "ArrowUp")   p = p === 9 ? 7 : (p >= 3 ? p - 3 : p);
+        if (key === "ArrowDown") p = p >= 6 ? 9 : p + 3;
+        pickerOn = p; drawPicker();
+        return true;
+      }
+      const a = event.target;
+      if (a.closest && a.closest("#side")) {
+        const list = sideButtons(), k = list.indexOf(a);
+        if ((key === "ArrowLeft" && k === 0) || isBack(event)) { a.blur(); select(selected < 0 ? 40 : selected); }
+        else if (key === "ArrowLeft" || key === "ArrowUp") list[Math.max(0, k - 1)].focus();
+        else if (key === "ArrowRight" || key === "ArrowDown") list[Math.min(list.length - 1, k + 1)].focus();
+        else return isOk(event) ? false : true;    // OK presses the button
+        event.preventDefault();
+        return true;
+      }
+      if (isOk(event)) { openPicker(); event.preventDefault(); return true; }
+      return false;
+    }
+    // The Android TV app asks this when Back is pressed: true = the page used it, so stay open.
+    window.tvBack = function () {
+      if (pickerOn >= 0) { closePicker(); return true; }
+      const a = document.activeElement;
+      if (a && a.closest && a.closest("#side")) { a.blur(); select(selected < 0 ? 40 : selected); return true; }
+      return false;
+    };
+
+    // New game on the TV: no pop-up (a remote can't answer one), so press twice to confirm.
+    let tvNote = null;
+    function tvSay(text) {
+      tvNote = text; draw();
+      clearTimeout(tvSay.t);
+      tvSay.t = setTimeout(function () { tvNote = null; draw(); }, 4000);
+    }
+    for (const b of document.querySelectorAll("#side [data-new]")) {
+      b.addEventListener("click", function () {
+        const ask = "Press again to start a new " + b.dataset.new + " game";
+        if (myFinish() === null && filledCount("shared") > 0 && tvNote !== ask) { tvSay(ask); return; }
+        tvNote = null;
+        newGame(b.dataset.new, "coop");
+        send({ type: "new", game, elapsed: Date.now() - game.startedAt });
+      });
+    }
+
+    // ---------------------------------------------------------------
+    // 7. START
+    // ---------------------------------------------------------------
+    if (TV) applyTheme(true);                    // the TV is always dark
+    load();
+    if (!game || !game.boards) newGame("medium", "coop"); else { if (TV) selected = 40; syncMenus(); draw(); }
+
+    const urlRoom = TV ? null : params.get("room");
+    if (TV) startRoom(localStorage.getItem("sudoku-tv-hosting") || randomCode(), "host");
     if (urlRoom) {
       const code = urlRoom.toUpperCase();
       startRoom(code, code === localStorage.getItem("sudoku-hosting") ? "host" : "guest");
